@@ -61,7 +61,7 @@ input,select{padding:7px;border:1px solid var(--b);border-radius:6px;background:
 
 <script>
 const DAYS=['Ponedeljak','Utorak','Sreda','Četvrtak','Petak','Subota','Nedelja'];
-function fix(s){s.plan=DAYS.map((_,i)=>(s.plan&&s.plan[i])||[]);s.recipes=s.recipes||[];s.pantry=s.pantry||[];s.checked=s.checked||{};return s}
+function fix(s){s.plan=DAYS.map((_,i)=>(s.plan&&s.plan[i])||[]);s.recipes=s.recipes||[];s.pantry=s.pantry||[];s.checked=s.checked||{};s.dismissed=s.dismissed||[];return s}
 const SECTIONS=['Povrće i voće','Meso i riba','Mlečno i jaja','Hleb i pekara','Suvo i testenine','Konzerve i tegle','Začini i ulja','Smrznuto','Ostalo'];
 const UNITS=['g','kg','ml','l','kom','kašika','kašičica','čen','prstohvat'];
 const BASE={kg:['g',1000],l:['ml',1000]};
@@ -90,11 +90,12 @@ function setSync(t){let e=document.getElementById('sync');if(!e){e=document.crea
 function save(){const j=JSON.stringify(S);try{localStorage.setItem(KEY,j)}catch(e){}
  if(cloudOn()&&getCode()&&synced){pending=true;clearTimeout(saveT);saveT=setTimeout(async()=>{try{await cloudSet(j);lastJson=j;pending=false;setSync('☁ sačuvano online')}catch(e){setSync('⚠ nije sačuvano online')}},500)}}
 async function seedRecipes(){try{const r=await fetch('recipes.json');if(r.ok){const rec=await r.json();S=fix({recipes:rec,plan:[],pantry:[],checked:{}})}}catch(e){}}
+async function mergeNew(){try{const r=await fetch('recipes.json',{cache:'no-store'});if(!r.ok)return false;const rec=await r.json();const have=new Set(S.recipes.map(x=>x.id));const gone=new Set(S.dismissed||[]);let ch=false;rec.forEach(x=>{if(!have.has(x.id)&&!gone.has(x.id)){S.recipes.push(x);ch=true}});return ch}catch(e){return false}}
 async function syncStart(){
- if(!cloudOn()){setSync('samo ovaj uređaj');if(!S.recipes.length){await seedRecipes();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render()}return}
+ if(!cloudOn()){setSync('samo ovaj uređaj');if(!S.recipes.length)await seedRecipes();await mergeNew();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render();return}
  if(!getCode()){setSync('unesite kod');return}
  try{setSync('povezivanje…');const j=await cloudGet();
-  if(j){S=fix(JSON.parse(j));lastJson=j}
+  if(j){S=fix(JSON.parse(j));lastJson=j;if(await mergeNew()){const nj=JSON.stringify(S);await cloudSet(nj);lastJson=nj}}
   else{await seedRecipes();const nj=JSON.stringify(S);await cloudSet(nj);lastJson=nj}
   synced=true;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   setSync('☁ sačuvano online');if(!editing)render();
@@ -242,7 +243,7 @@ function bind(){
  if($('#newRec'))$('#newRec').onclick=()=>{editing={id:uid(),name:'',portions:4,ings:[{qty:'',unit:'g',name:'',section:SECTIONS[0]}],steps:'',url:''};render()};
  $$('[data-appr]').forEach(c=>c.onchange=()=>{const r=rec(c.dataset.appr);if(r){r.approved=c.checked;save();render()}});
  $$('[data-edit]').forEach(b=>b.onclick=()=>{editing=JSON.parse(JSON.stringify(rec(b.dataset.edit)));render()});
- $$('[data-delrec]').forEach(b=>b.onclick=async()=>{if(await ask('Obrisati recept?')){const id=b.dataset.delrec;S.recipes=S.recipes.filter(r=>r.id!==id);S.plan=S.plan.map(d=>d.filter(p=>p.rid!==id));save();render()}});
+ $$('[data-delrec]').forEach(b=>b.onclick=async()=>{if(await ask('Obrisati recept?')){const id=b.dataset.delrec;S.recipes=S.recipes.filter(r=>r.id!==id);(S.dismissed=S.dismissed||[]).push(id);S.plan=S.plan.map(d=>d.filter(p=>p.rid!==id));save();render()}});
  if($('#addIng'))$('#addIng').onclick=()=>{readEditor();editing.ings.push({qty:'',unit:'g',name:'',section:SECTIONS[0]});render()};
  $$('[data-rmi]').forEach(b=>b.onclick=()=>{readEditor();editing.ings.splice(+b.dataset.rmi,1);render()});
  if($('#saveRec'))$('#saveRec').onclick=()=>{readEditor();if(!editing.name){toast('Upišite naziv jela.');return}
