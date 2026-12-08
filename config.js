@@ -1,5 +1,5 @@
-// Javni podaci Firebase projekta (nisu tajni). Popunjava se jednom.
+// Javni podaci Firebase projekta (nisu tajni; baza je zaštićena pravilima i porodičnim kodom).
 window.CFG = {
-  projectId: "",
-  apiKey: ""
+  projectId: "plan-rucka",
+  apiKey: "AIzaSyCvgNbaTsFi5pzoGQserxdkAXN--ucmQNo"
 };
