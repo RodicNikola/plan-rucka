@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f7d4f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Plan ručkova</title>
+<style>
+:root{--g:#2f7d4f;--gl:#e6f3ea;--b:#d9ddd8;--t:#222;--m:#6b726d;--bg:#f6f7f4}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,Segoe UI,sans-serif;color:var(--t);background:var(--bg)}
+header{background:var(--g);color:#fff;padding:10px 14px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0 12px 0 0}
+header button{background:transparent;color:#fff;border:0;padding:8px 12px;border-radius:8px;font-size:15px;cursor:pointer}
+header button.on{background:#fff;color:var(--g);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:14px}
+button,select,input{font:inherit}
+.btn{background:var(--g);color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer}
+.btn.sec{background:#fff;color:var(--g);border:1px solid var(--g)}
+.btn.del{background:#fff;color:#b3261e;border:1px solid #b3261e}
+.card{background:#fff;border:1px solid var(--b);border-radius:10px;padding:12px;margin-bottom:10px}
+input,select{padding:7px;border:1px solid var(--b);border-radius:6px;background:#fff}
+.plan{display:grid;grid-template-columns:240px 1fr;gap:14px}
+@media(max-width:760px){.plan{grid-template-columns:1fr}}
+.days{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+@media(max-width:900px){.days{grid-template-columns:1fr}}
+.day{background:#fff;border:2px dashed var(--b);border-radius:10px;min-height:130px;padding:8px}
+.day.we{border-color:#e39a9a;background:#fff4f4}.day.we h3{color:#c0392b}.day.we .chip{background:#fde3e3;border-color:#e8a8a8}
+.day.over{border-color:var(--g);background:var(--gl)}
+.day h3{margin:0 0 6px;font-size:15px;color:var(--g)}
+.chip{background:var(--gl);border:1px solid #b7d9c4;border-radius:8px;padding:6px 8px;margin:4px 0;cursor:grab;font-size:14px}
+.chip.cont{opacity:.7;border-style:dashed}
+.chip small{display:block;color:var(--m)}
+.chip .row{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:4px}
+.chip input[type=number]{width:54px}
+.list .chip{background:#fff;border-color:var(--b)}
+.ing{display:grid;grid-template-columns:70px 80px 1fr 130px 30px;gap:4px;margin:4px 0}
+@media(max-width:600px){.ing{grid-template-columns:60px 70px 1fr 30px}.ing select.sec{grid-column:1/4}}
+.sect{margin:12px 0 4px;font-weight:700;color:var(--g)}
+.item{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eee}
+.item.done span{text-decoration:line-through;color:var(--m)}
+.item input{width:20px;height:20px}
+.muted{color:var(--m);font-size:14px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.hide{display:none}
+@media print{header,.tools,.noprint{display:none!important}body{background:#fff}}
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<header>
+<h1>🍲 Plan ručkova</h1>
+<button data-tab="plan">Plan</button>
+<button data-tab="recepti">Recepti</button>
+<button data-tab="spisak">Spisak za kupovinu</button>
+<button data-tab="zalihe">Imamo kući</button>
+</header>
+<main id="app"></main>
+
+<script>
+const DAYS=['Ponedeljak','Utorak','Sreda','Četvrtak','Petak','Subota','Nedelja'];
+function fix(s){s.plan=DAYS.map((_,i)=>(s.plan&&s.plan[i])||[]);s.recipes=s.recipes||[];s.pantry=s.pantry||[];s.checked=s.checked||{};return s}
+const SECTIONS=['Povrće i voće','Meso i riba','Mlečno i jaja','Hleb i pekara','Suvo i testenine','Konzerve i tegle','Začini i ulja','Smrznuto','Ostalo'];
+const UNITS=['g','kg','ml','l','kom','kašika','kašičica','čen','prstohvat'];
+const BASE={kg:['g',1000],l:['ml',1000]};
+const KEY='rucakPlan.v1', CODEKEY='rucakKod';
+let S=load();
+let tab='plan', editing=null;
+
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s)return fix(s)}catch(e){}
+ return fix({recipes:[],plan:[],pantry:[],checked:{}})}
+
+// ---------- sinhronizacija (Firebase Firestore, REST) ----------
+const CFG=window.CFG||{};
+const cloudOn=()=>!!(CFG.projectId&&CFG.apiKey);
+const getCode=()=>{try{return localStorage.getItem(CODEKEY)||''}catch(e){return ''}};
+let saveT=null,lastJson='',pending=false,synced=false;
+function docUrl(code,mask){return `https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/families/${encodeURIComponent(code)}?key=${CFG.apiKey}`+(mask?'&updateMask.fieldPaths=json':'')}
+async function cloudGet(){
+ const r=await fetch(docUrl(getCode()));
+ if(r.status===404)return null;
+ if(!r.ok)throw new Error('baza: '+r.status);
+ const d=await r.json();return d.fields&&d.fields.json?d.fields.json.stringValue:null}
+async function cloudSet(json){
+ const r=await fetch(docUrl(getCode(),true),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{json:{stringValue:json}}})});
+ if(!r.ok)throw new Error('baza: '+r.status)}
+function setSync(t){let e=document.getElementById('sync');if(!e){e=document.createElement('span');e.id='sync';e.style.cssText='margin-left:auto;font-size:12px;opacity:.9';document.querySelector('header').appendChild(e)}e.textContent=t}
+function save(){const j=JSON.stringify(S);try{localStorage.setItem(KEY,j)}catch(e){}
+ if(cloudOn()&&getCode()&&synced){pending=true;clearTimeout(saveT);saveT=setTimeout(async()=>{try{await cloudSet(j);lastJson=j;pending=false;setSync('☁ sačuvano online')}catch(e){setSync('⚠ nije sačuvano online')}},500)}}
+async function seedRecipes(){try{const r=await fetch('recipes.json');if(r.ok){const rec=await r.json();S=fix({recipes:rec,plan:[],pantry:[],checked:{}})}}catch(e){}}
+async function syncStart(){
+ if(!cloudOn()){setSync('samo ovaj uređaj');if(!S.recipes.length){await seedRecipes();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render()}return}
+ if(!getCode()){setSync('unesite kod');return}
+ try{setSync('povezivanje…');const j=await cloudGet();
+  if(j){S=fix(JSON.parse(j));lastJson=j}
+  else{await seedRecipes();const nj=JSON.stringify(S);await cloudSet(nj);lastJson=nj}
+  synced=true;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  setSync('☁ sačuvano online');if(!editing)render();
+  setInterval(poll,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
+ }catch(e){setSync('⚠ nema veze ('+(e.message||e)+')')}}
+async function poll(){if(!synced||pending||editing)return;
+ try{const j=await cloudGet();if(j&&j!==lastJson){S=fix(JSON.parse(j));lastJson=j;try{localStorage.setItem(KEY,j)}catch(e){}render();setSync('☁ osveženo')}}catch(e){}}
+function viewCode(){return `<div class="card" style="max-width:460px"><h2 style="margin-top:0">Porodični kod</h2>
+ <p class="muted">Upišite kod koji ste dogovorili u porodici (najmanje 12 slova ili brojeva). Svi koji upišu isti kod vide isti plan i recepte. Kod unosite samo jednom na ovom telefonu.</p>
+ <p><input id="kod" placeholder="npr. familija-ruckovi-2026" style="width:100%" autocapitalize="none" autocomplete="off"></p>
+ <button class="btn" id="kodOk">Poveži</button></div>`}
+
+function toast(m){const t=document.createElement('div');t.textContent=m;t.style.cssText='position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:8px;z-index:20';document.body.appendChild(t);setTimeout(()=>t.remove(),2500)}
+function ask(msg){return new Promise(res=>{const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;background:#0006;display:flex;align-items:center;justify-content:center;z-index:30';
+ o.innerHTML=`<div class="card" style="max-width:340px;margin:0"><p></p><button class="btn" data-y>Da</button> <button class="btn sec" data-n>Ne</button></div>`;o.querySelector('p').textContent=msg;
+ o.onclick=e=>{if(e.target.dataset.y!==undefined||e.target.dataset.n!==undefined){o.remove();res(e.target.dataset.y!==undefined)}};document.body.appendChild(o)})}
+const uid=()=>Math.random().toString(36).slice(2,9);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rec=id=>S.recipes.find(r=>r.id===id);
+
+// ---------- shell ----------
+document.querySelectorAll('header [data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;editing=null;render()});
+function render(){
+ document.querySelectorAll('header [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+ const a=document.getElementById('app');
+ if(cloudOn()&&!getCode()){a.innerHTML=viewCode();document.getElementById('kodOk').onclick=()=>{const v=document.getElementById('kod').value.trim();
+  if(v.length<12){toast('Kod mora imati najmanje 12 znakova.');return}try{localStorage.setItem(CODEKEY,v)}catch(e){}syncStart();render()};return}
+ a.innerHTML=tab==='plan'?viewPlan():tab==='recepti'?viewRecipes():tab==='spisak'?viewList():viewPantry();
+ bind();
+}
+
+// ---------- plan ----------
+function viewPlan(){
+ let h=`<div class="plan"><div class="noprint"><h3 style="margin-top:0">Recepti</h3><div class="list">`;
+ if(!S.recipes.length)h+=`<p class="muted">Nema recepata. Dodajte ih u kartici „Recepti“.</p>`;
+ S.recipes.forEach(r=>h+=`<div class="chip" draggable="true" data-drag="${r.id}" style="display:flex;align-items:center;gap:6px"><span style="flex:1;min-width:0">${r.approved?'✓ ':''}${esc(r.name)} <small style="display:inline">· ${r.portions} por.</small></span><select class="qa" data-qa="${r.id}" style="width:62px;padding:3px;font-size:13px;flex:none"><option value="">+ dan</option>${DAYS.map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select></div>`);
+ h+=`</div></div><div><div class="tools noprint"><button class="btn sec" id="clearPlan">Nova nedelja (isprazni plan)</button></div><div class="days">`;
+ DAYS.forEach((d,i)=>{
+  h+=`<div class="day${i>=5?' we':''}" data-day="${i}"><h3>${d}</h3>`;
+  S.plan[i].forEach(p=>{const r=rec(p.rid);if(!r)return;
+   h+=`<div class="chip" draggable="true" data-pid="${p.uid}" data-from="${i}">${esc(r.name)}
+   <div class="row"><input type="number" min="1" value="${p.portions}" data-por="${p.uid}"> por.
+   <label><input type="checkbox" ${p.days==2?'checked':''} data-two="${p.uid}"> 2 dana</label>
+   <button class="btn del" data-rm="${p.uid}" style="padding:2px 8px">✕</button></div></div>`});
+  if(i>0)S.plan[i-1].filter(p=>p.days==2&&rec(p.rid)).forEach(p=>h+=`<div class="chip cont">↩ ${esc(rec(p.rid).name)}<small>ostatak od juče</small></div>`);
+  h+=`<select class="noprint add" data-add="${i}"><option value="">+ dodaj…</option>${S.recipes.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>`});
+ return h+`</div></div></div>`;
+}
+function addToDay(day,rid){const r=rec(rid);if(!r)return;S.plan[day].push({uid:uid(),rid,portions:r.portions,days:1});save();render()}
+function findPlacement(u){for(let d=0;d<DAYS.length;d++){const i=S.plan[d].findIndex(p=>p.uid===u);if(i>=0)return[d,i]}return null}
+
+// ---------- recepti ----------
+function viewRecipes(){
+ if(editing){const r=editing;
+  let h=`<div class="card"><h2 style="margin-top:0">${S.recipes.some(x=>x.id===r.id)?'Izmena recepta':'Novi recept'}</h2>
+  <p><input id="rn" placeholder="Naziv jela" value="${esc(r.name)}" style="width:100%"></p>
+  <p>Broj porcija koje ovaj recept daje: <input id="rp" type="number" min="1" value="${r.portions}" style="width:70px"></p>
+  <b>Sastojci</b> <span class="muted">(za gore navedeni broj porcija)</span><div id="ings">`;
+  r.ings.forEach((g,i)=>h+=ingRow(g,i));
+  h+=`</div><p><button class="btn sec" id="addIng">+ sastojak</button></p>
+  <p><b>Postupak</b><br><textarea id="rs" rows="6" style="width:100%;padding:7px;border:1px solid var(--b);border-radius:6px;font:inherit">${esc(r.steps)}</textarea></p>
+  <p><b>Izvor / link</b> <input id="ru" value="${esc(r.url)}" style="width:100%"></p>
+  <button class="btn" id="saveRec">Sačuvaj</button> <button class="btn sec" id="cancelRec">Odustani</button></div>`;
+  return h}
+ let h=`<div class="tools"><button class="btn" id="newRec">+ Novi recept</button>
+ <button class="btn sec" id="exp">Rezervna kopija (tekst)</button></div><div id="bk"></div>`;
+ if(!S.recipes.length)h+=`<p class="muted">Još nema recepata.</p>`;
+ S.recipes.forEach(r=>h+=`<div class="card" style="${r.approved?'border-color:#2f7d4f;background:#f2faf5':''}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span><b>${r.approved?'✓ ':''}${esc(r.name)}</b> <span class="muted">· ${r.portions} por. · ${r.ings.length} sastojaka</span></span><label style="white-space:nowrap;font-size:14px"><input type="checkbox" data-appr="${r.id}" ${r.approved?'checked':''} style="width:18px;height:18px;vertical-align:middle"> pregledano</label></div>
+ <div class="tools"><button class="btn sec" data-edit="${r.id}">Izmeni</button><button class="btn del" data-delrec="${r.id}">Obriši</button></div></div>`);
+ return h;
+}
+function ingRow(g,i){return `<div class="ing" data-i="${i}">
+ <input type="number" step="any" min="0" placeholder="kol." value="${g.qty??''}" class="q">
+ <select class="u">${UNITS.map(u=>`<option ${u===g.unit?'selected':''}>${u}</option>`).join('')}</select>
+ <input placeholder="namirnica" value="${esc(g.name)}" class="n">
+ <select class="sec">${SECTIONS.map(s=>`<option ${s===g.section?'selected':''}>${s}</option>`).join('')}</select>
+ <button class="btn del" data-rmi="${i}" style="padding:2px">✕</button></div>`}
+function readEditor(){
+ const r=editing;r.name=document.getElementById('rn').value.trim();
+ r.portions=Math.max(1,+document.getElementById('rp').value||1);
+ r.steps=document.getElementById('rs').value;r.url=document.getElementById('ru').value;
+ r.ings=[...document.querySelectorAll('#ings .ing')].map(e=>({qty:parseFloat(e.querySelector('.q').value)||0,unit:e.querySelector('.u').value,name:e.querySelector('.n').value.trim(),section:e.querySelector('.sec').value})).filter(g=>g.name||g.qty);
+}
+
+// ---------- spisak ----------
+function norm(n){return n.trim().toLowerCase()}
+function buildList(){
+ const m={};const seen=new Set();
+ S.plan.forEach(day=>day.forEach(p=>{
+  if(seen.has(p.uid))return;seen.add(p.uid);
+  const r=rec(p.rid);if(!r)return;const k=p.portions/r.portions;
+  r.ings.forEach(g=>{
+   let q=g.qty*k,u=g.unit;if(BASE[u]){q*=BASE[u][1];u=BASE[u][0]}
+   const key=norm(g.name)+'|'+u;
+   (m[key]=m[key]||{name:g.name,unit:u,qty:0,section:g.section,key}).qty+=q;
+  })}));
+ return Object.values(m);
+}
+function fmt(i){let q=i.qty,u=i.unit;
+ if(u==='g'&&q>=1000){q/=1000;u='kg'}else if(u==='ml'&&q>=1000){q/=1000;u='l'}
+ q=Math.round(q*100)/100;return(q?q+' '+u+' ':'')+i.name}
+function viewList(){
+ const all=buildList();const pant=new Set(S.pantry.map(norm));
+ const need=all.filter(i=>!pant.has(norm(i.name))),have=all.filter(i=>pant.has(norm(i.name)));
+ if(!all.length)return`<p class="muted">Plan je prazan. Rasporedite recepte po danima pa se ovde pojavi spisak.</p>`;
+ let h=`<div class="tools"><button class="btn sec" onclick="window.print()">Štampaj</button><button class="btn sec" id="share">Pošalji / kopiraj</button><button class="btn sec" id="uncheck">Poništi štikle</button></div>`;
+ SECTIONS.forEach(s=>{const it=need.filter(i=>i.section===s);if(!it.length)return;
+  h+=`<div class="sect">${s}</div>`;
+  it.forEach(i=>h+=`<label class="item ${S.checked[i.key]?'done':''}"><input type="checkbox" data-chk="${esc(i.key)}" ${S.checked[i.key]?'checked':''}><span>${esc(fmt(i))}</span></label>`)});
+ if(have.length)h+=`<div class="sect">Već imate kući (preskočeno)</div><p class="muted">${have.map(i=>esc(i.name)).join(', ')}</p>`;
+ return h;
+}
+function listText(){
+ const pant=new Set(S.pantry.map(norm));let t='Spisak za kupovinu\n';
+ const need=buildList().filter(i=>!pant.has(norm(i.name)));
+ SECTIONS.forEach(s=>{const it=need.filter(i=>i.section===s);if(it.length)t+=`\n${s}\n`+it.map(i=>'- '+fmt(i)).join('\n')+'\n'});
+ return t;
+}
+
+// ---------- zalihe ----------
+function viewPantry(){
+ return`<div class="card"><p>Namirnice koje uvek imate kući (so, ulje, brašno…). One se <b>ne</b> stavljaju na spisak za kupovinu. Upišite naziv isto kao u receptu.</p>
+ <div class="tools"><input id="pn" placeholder="npr. so"><button class="btn" id="pa">Dodaj</button></div>
+ ${S.pantry.map((p,i)=>`<span class="chip" style="display:inline-block;margin-right:6px">${esc(p)} <a href="#" data-pdel="${i}" style="color:#b3261e;text-decoration:none">✕</a></span>`).join('')}</div>`;
+}
+
+// ---------- događaji ----------
+function bind(){
+ const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+ $$('[data-drag]').forEach(e=>e.ondragstart=ev=>ev.dataTransfer.setData('text/plain','new:'+e.dataset.drag));
+ $$('[data-pid]').forEach(e=>e.ondragstart=ev=>ev.dataTransfer.setData('text/plain','mv:'+e.dataset.pid));
+ $$('.day').forEach(d=>{
+  d.ondragover=ev=>{ev.preventDefault();d.classList.add('over')};
+  d.ondragleave=()=>d.classList.remove('over');
+  d.ondrop=ev=>{ev.preventDefault();const [k,v]=ev.dataTransfer.getData('text/plain').split(':'),day=+d.dataset.day;
+   if(k==='new')addToDay(day,v);
+   else{const f=findPlacement(v);if(f){const [p]=S.plan[f[0]].splice(f[1],1);S.plan[day].push(p);save();render()}}};
+ });
+ $$('[data-qa]').forEach(s=>s.onchange=()=>{if(s.value!=='')addToDay(+s.value,s.dataset.qa)});
+ $$('[data-add]').forEach(s=>s.onchange=()=>{if(s.value)addToDay(+s.dataset.add,s.value)});
+ $$('[data-rm]').forEach(b=>b.onclick=()=>{const f=findPlacement(b.dataset.rm);S.plan[f[0]].splice(f[1],1);save();render()});
+ $$('[data-por]').forEach(i=>i.onchange=()=>{const f=findPlacement(i.dataset.por);S.plan[f[0]][f[1]].portions=Math.max(1,+i.value||1);save()});
+ $$('[data-two]').forEach(c=>c.onchange=()=>{const f=findPlacement(c.dataset.two);S.plan[f[0]][f[1]].days=c.checked?2:1;save();render()});
+ if($('#clearPlan'))$('#clearPlan').onclick=async()=>{if(await ask('Isprazniti ceo plan?')){S.plan=DAYS.map(()=>[]);S.checked={};save();render()}};
+ if($('#newRec'))$('#newRec').onclick=()=>{editing={id:uid(),name:'',portions:4,ings:[{qty:'',unit:'g',name:'',section:SECTIONS[0]}],steps:'',url:''};render()};
+ $$('[data-appr]').forEach(c=>c.onchange=()=>{const r=rec(c.dataset.appr);if(r){r.approved=c.checked;save();render()}});
+ $$('[data-edit]').forEach(b=>b.onclick=()=>{editing=JSON.parse(JSON.stringify(rec(b.dataset.edit)));render()});
+ $$('[data-delrec]').forEach(b=>b.onclick=async()=>{if(await ask('Obrisati recept?')){const id=b.dataset.delrec;S.recipes=S.recipes.filter(r=>r.id!==id);S.plan=S.plan.map(d=>d.filter(p=>p.rid!==id));save();render()}});
+ if($('#addIng'))$('#addIng').onclick=()=>{readEditor();editing.ings.push({qty:'',unit:'g',name:'',section:SECTIONS[0]});render()};
+ $$('[data-rmi]').forEach(b=>b.onclick=()=>{readEditor();editing.ings.splice(+b.dataset.rmi,1);render()});
+ if($('#saveRec'))$('#saveRec').onclick=()=>{readEditor();if(!editing.name){toast('Upišite naziv jela.');return}
+  const i=S.recipes.findIndex(r=>r.id===editing.id);i>=0?S.recipes[i]=editing:S.recipes.push(editing);
+  S.recipes.sort((a,b)=>a.name.localeCompare(b.name,'sr'));editing=null;save();render()};
+ if($('#cancelRec'))$('#cancelRec').onclick=()=>{editing=null;render()};
+ if($('#exp'))$('#exp').onclick=()=>{$('#bk').innerHTML=`<div class="card"><p class="muted">Kopirajte ovaj tekst i sačuvajte ga (npr. u poruci sebi). Za povratak, nalepite tekst ovde i pritisnite „Učitaj“.</p><textarea id="bkt" rows="6" style="width:100%"></textarea><button class="btn" id="bkl">Učitaj</button></div>`;
+  $('#bkt').value=JSON.stringify(S);$('#bkl').onclick=()=>{try{const d=JSON.parse($('#bkt').value);if(d.recipes){S=fix(d);save();render();toast('Učitano.')}else toast('Pogrešan tekst.')}catch{toast('Pogrešan tekst.')}}};
+ $$('[data-chk]').forEach(c=>c.onchange=()=>{S.checked[c.dataset.chk]=c.checked;save();c.parentElement.classList.toggle('done',c.checked)});
+ if($('#uncheck'))$('#uncheck').onclick=()=>{S.checked={};save();render()};
+ if($('#share'))$('#share').onclick=async()=>{const t=listText();if(navigator.share){try{await navigator.share({text:t});return}catch{}}
+  try{await navigator.clipboard.writeText(t);toast('Spisak je kopiran. Nalepite ga u Viber/WhatsApp.')}catch{document.getElementById('app').insertAdjacentHTML('beforeend','<textarea rows=10 style=width:100%>'+esc(t)+'</textarea>')}};
+ if($('#pa'))$('#pa').onclick=()=>{const v=$('#pn').value.trim();if(v&&!S.pantry.map(norm).includes(norm(v))){S.pantry.push(v);save();render()}};
+ $$('[data-pdel]').forEach(a=>a.onclick=e=>{e.preventDefault();S.pantry.splice(+a.dataset.pdel,1);save();render()});
+}
+render();
+syncStart();
+</script>
+</body>
+</html>
